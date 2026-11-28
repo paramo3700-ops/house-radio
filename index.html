@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="House Radio">
+<meta name="theme-color" content="#0b0b12">
+<title>House Radio</title>
+<style>
+/* VOICE: 夜のクラブ、ボタンひとつ
+   IDEA: DJブースの大きな再生ボタン
+   PICTURE: 中央の丸いボタンと脈打つリング
+   COLOUR: 深い紺黒＋マゼンタ＋シアン
+   LAYOUT: 縦一列、親指で押せる位置に */
+:root{--bg:#0b0b12;--ink:#f3f1ff;--dim:#9a97b5;--mag:#ff2e88;--cy:#3fe0ff;--card:#171726}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(120% 70% at 50% 0%,#24113a 0%,var(--bg) 60%);color:var(--ink);font:16px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:28px 16px 40px}
+h1{font-size:28px;margin:0 0 4px;letter-spacing:.02em}
+.sub{color:var(--dim);font-size:14px;margin:0 0 24px}
+.genres{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:28px}
+.genres button{background:var(--card);color:var(--ink);border:1px solid #2c2b44;border-radius:999px;padding:10px 16px;font-size:15px;min-height:44px}
+.genres button.on{background:var(--mag);border-color:var(--mag);color:#fff}
+.stage{position:relative;width:230px;height:230px;margin:6px 0 22px}
+.ring{position:absolute;inset:0;border-radius:50%;border:3px solid var(--cy);opacity:0}
+.playing .ring{animation:pulse 1.9s ease-out infinite}
+.playing .ring.r2{animation-delay:.95s}
+@keyframes pulse{0%{transform:scale(.8);opacity:.8}100%{transform:scale(1.35);opacity:0}}
+@media(prefers-reduced-motion:reduce){.playing .ring{animation:none;opacity:.5}}
+#play{position:absolute;inset:15px;border-radius:50%;border:0;background:linear-gradient(145deg,var(--mag),#a1127a);color:#fff;font-size:22px;font-weight:700;box-shadow:0 18px 40px #ff2e8855,inset 0 2px 0 #ffffff40;cursor:pointer}
+#play:active{transform:scale(.97)}
+#play svg{display:block;margin:0 auto 6px}
+.now{text-align:center;min-height:56px;margin-bottom:14px;max-width:420px}
+.now b{display:block;font-size:18px}
+.now span{color:var(--dim);font-size:13px}
+.row{display:flex;gap:10px}
+.row button{background:var(--card);color:var(--ink);border:1px solid #2c2b44;border-radius:12px;padding:12px 18px;font-size:15px;min-height:44px}
+input[type=range]{width:220px;margin-top:22px;accent-color:var(--cy)}
+details{margin-top:28px;width:100%;max-width:460px;color:var(--dim)}
+summary{cursor:pointer;padding:8px 0}
+#list{list-style:none;padding:0;margin:0}
+#list li{padding:10px 12px;border-bottom:1px solid #22213a;cursor:pointer;color:var(--ink)}
+#list li.cur{color:var(--cy)}
+#list small{color:var(--dim);display:block}
+button:focus-visible,li:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+</style>
+</head>
+<body>
+<h1>House Radio</h1>
+<p class="sub">世界中のハウス専門ネットラジオをワンタップで</p>
+
+<div class="genres" id="genres"></div>
+
+<div class="stage" id="stage">
+  <div class="ring"></div><div class="ring r2"></div>
+  <button id="play" aria-label="再生">
+    <svg id="ico" width="54" height="54" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>
+    <span id="label">PLAY</span>
+  </button>
+</div>
+
+<div class="now" id="now"><b>ボタンを押すとスタート</b><span>ジャンルを選んでから押してもOK</span></div>
+<div class="row">
+  <button id="prev">◀ 前の局</button>
+  <button id="next">次の局 ▶</button>
+</div>
+<input type="range" id="vol" min="0" max="1" step="0.01" value="0.9" aria-label="音量">
+
+<details>
+  <summary>局の一覧から選ぶ</summary>
+  <ul id="list"></ul>
+</details>
+
+<audio id="au" preload="none"></audio>
+
+<script>
+{
+const GENRES=[
+  {k:'house',n:'ハウス'},
+  {k:'deep house',n:'ディープハウス'},
+  {k:'tech house',n:'テックハウス'},
+  {k:'soulful house',n:'ソウルフル'},
+  {k:'progressive house',n:'プログレッシブ'}
+];
+// 予備（API に繋がらない時用）
+const BACKUP=[
+  {name:'SomaFM Beat Blender',country:'US',url:'https://ice1.somafm.com/beatblender-128-mp3',tags:'deep house, downtempo'},
+  {name:'SomaFM Groove Salad',country:'US',url:'https://ice1.somafm.com/groovesalad-128-mp3',tags:'chill, ambient'}
+];
+const API=['https://de1.api.radio-browser.info','https://fi1.api.radio-browser.info','https://de2.api.radio-browser.info','https://all.api.radio-browser.info'];
+const $=id=>document.getElementById(id);
+const au=$('au');
+let genre=0,stations=[],idx=0,playing=false;
+try{genre=+localStorage.getItem('hr_genre')||0}catch(e){}
+
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function drawGenres(){
+  $('genres').innerHTML=GENRES.map((g,i)=>`<button data-i="${i}" class="${i===genre?'on':''}">${g.n}</button>`).join('');
+}
+async function load(){
+  const tag=encodeURIComponent(GENRES[genre].k);
+  for(const h of API){
+    try{
+      const r=await fetch(`${h}/json/stations/bytag/${tag}?hidebroken=true&order=clickcount&reverse=true&limit=60`);
+      if(!r.ok)continue;
+      const d=await r.json();
+      const seen=new Set();
+      stations=d.filter(s=>s.url_resolved&&s.url_resolved.startsWith('https')&&!seen.has(s.name)&&seen.add(s.name))
+        .map(s=>({name:s.name.trim(),country:s.countrycode,url:s.url_resolved,tags:s.tags}));
+      if(stations.length){drawList();return}
+    }catch(e){}
+  }
+  stations=BACKUP.slice();drawList();
+}
+function drawList(){
+  $('list').innerHTML=stations.map((s,i)=>`<li tabindex="0" data-i="${i}" class="${i===idx&&playing?'cur':''}">${esc(s.name)}<small>${esc(s.country)} · ${esc((s.tags||'').slice(0,60))}</small></li>`).join('');
+}
+function show(t,s){$('now').innerHTML=`<b>${esc(t)}</b><span>${esc(s)}</span>`}
+function setUI(on){
+  playing=on;$('stage').classList.toggle('playing',on);
+  $('ico').innerHTML=on?'<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>':'<path d="M8 5v14l11-7z"/>';
+  $('label').textContent=on?'STOP':'PLAY';
+  drawList();
+}
+let fails=0;
+async function start(i){
+  if(!stations.length){show('局を読み込み中…','');await load()}
+  idx=(i+stations.length)%stations.length;
+  const s=stations[idx];
+  show('接続中…',s.name);
+  au.src=s.url;
+  try{await au.play();fails=0;setUI(true);show(s.name,`${s.country||''}  ${idx+1}/${stations.length}`);meta(s)}
+  catch(e){if(++fails<6)start(idx+1);else{fails=0;setUI(false);show('うまく繋がりませんでした','「次の局」を試してください')}}
+}
+function stop(){au.pause();au.removeAttribute('src');au.load();setUI(false);show('停止中','もう一度押すと再生')}
+function meta(s){
+  if('mediaSession' in navigator){
+    navigator.mediaSession.metadata=new MediaMetadata({title:s.name,artist:GENRES[genre].n+' radio'});
+    navigator.mediaSession.setActionHandler('nexttrack',()=>start(idx+1));
+    navigator.mediaSession.setActionHandler('previoustrack',()=>start(idx-1));
+    navigator.mediaSession.setActionHandler('pause',stop);
+    navigator.mediaSession.setActionHandler('play',()=>start(idx));
+  }
+}
+au.addEventListener('error',()=>{if(playing)start(idx+1)});
+
+$('play').onclick=()=>playing?stop():start(idx);
+$('next').onclick=()=>start(idx+1);
+$('prev').onclick=()=>start(idx-1);
+$('vol').oninput=e=>au.volume=+e.target.value;
+$('genres').onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  genre=+b.dataset.i;try{localStorage.setItem('hr_genre',genre)}catch(e){}
+  drawGenres();const was=playing;stations=[];idx=0;
+  show('局を読み込み中…',GENRES[genre].n);
+  await load();
+  if(was)start(0);else show(GENRES[genre].n+'：'+stations.length+'局','ボタンを押すとスタート');
+};
+$('list').onclick=e=>{const li=e.target.closest('li');if(li)start(+li.dataset.i)};
+$('list').onkeydown=e=>{if(e.key==='Enter'){const li=e.target.closest('li');if(li)start(+li.dataset.i)}};
+
+drawGenres();load();
+}
+</script>
+</body>
+</html>
